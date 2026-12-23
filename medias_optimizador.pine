@@ -1,0 +1,72 @@
+//@version=6
+indicator(title="Medias móviles del optimizador", shorttitle="MA Opt", overlay=true, timeframe="", timeframe_gaps=true)
+
+// Main MA: copy method, source and period from the optimizer
+maMain = input.string("SMA", "Método", options = ["SMA", "EMA", "WMA", "RMA", "VWMA", "HMA", "DEMA"])
+src = input.source(close, title="Fuente")
+len = input.int(9, minval=1, title="Período")
+offset = input.int(title="Offset", defval=0, minval=-500, maxval=500, display = display.none)
+showSignals = input.bool(true, "Mostrar compras y ventas")
+
+// Same formulas as the optimizer
+optMA(source, length, maType) =>
+    switch maType
+        "SMA"  => ta.sma(source, length)
+        "EMA"  => ta.ema(source, length)
+        "WMA"  => ta.wma(source, length)
+        "RMA"  => ta.rma(source, length)
+        "VWMA" => ta.vwma(source, length)
+        "HMA" =>
+            // ta.hma rounds the last period differently from the optimizer
+            half = math.max(1, int(math.floor(length / 2)))
+            root = math.max(1, int(math.round(math.sqrt(length))))
+            ta.wma(2 * ta.wma(source, half) - ta.wma(source, length), root)
+        "DEMA" =>
+            e1 = ta.ema(source, length)
+            2 * e1 - ta.ema(e1, length)
+
+out = optMA(src, len, maMain)
+plot(out, color=color.blue, linewidth=2, title="MA", offset=offset)
+
+// Signals: close crosses the MA, confirmed at the close, executed next open
+crossUp = ta.crossover(close, out)
+crossDown = ta.crossunder(close, out)
+var bool inLong = false
+buy = barstate.isconfirmed and crossUp and not inLong
+sell = barstate.isconfirmed and crossDown and inLong
+if buy
+    inLong := true
+if sell
+    inLong := false
+
+plotshape(showSignals and buy, title="Compra", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.small, text="C")
+plotshape(showSignals and sell, title="Venta", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.small, text="V")
+alertcondition(buy, "Compra", "El cierre cruzó la media hacia arriba")
+alertcondition(sell, "Venta", "El cierre cruzó la media hacia abajo")
+
+// Smoothing MA inputs
+GRP = "Smoothing"
+TT_BB = "Only applies when 'SMA + Bollinger Bands' is selected. Determines the distance between the SMA and the bands."
+maTypeInput = input.string("None", "Type", options = ["None", "SMA", "SMA + Bollinger Bands", "EMA", "SMMA (RMA)", "WMA", "VWMA"], group = GRP, display = display.none)
+var isBB = maTypeInput == "SMA + Bollinger Bands"
+maLengthInput = input.int(14, "Length", group = GRP, display = display.none, active = maTypeInput != "None")
+bbMultInput = input.float(2.0, "BB StdDev", minval = 0.001, maxval = 50, step = 0.5, tooltip = TT_BB, group = GRP, display = display.none, active = isBB)
+var enableMA = maTypeInput != "None"
+
+// Smoothing MA Calculation
+ma(source, length, MAtype) =>
+    switch MAtype
+        "SMA"                   => ta.sma(source, length)
+        "SMA + Bollinger Bands" => ta.sma(source, length)
+        "EMA"                   => ta.ema(source, length)
+        "SMMA (RMA)"            => ta.rma(source, length)
+        "WMA"                   => ta.wma(source, length)
+        "VWMA"                  => ta.vwma(source, length)
+
+// Smoothing MA plots
+smoothingMA = enableMA ? ma(out, maLengthInput, maTypeInput) : na
+smoothingStDev = isBB ? ta.stdev(out, maLengthInput) * bbMultInput : na
+plot(smoothingMA, "Smoothing MA", color=color.yellow, display = enableMA ? display.all : display.none, editable = enableMA)
+bbUpperBand = plot(smoothingMA + smoothingStDev, title = "Upper Bollinger Band", color=color.green, display = isBB ? display.all : display.none, editable = isBB)
+bbLowerBand = plot(smoothingMA - smoothingStDev, title = "Lower Bollinger Band", color=color.green, display = isBB ? display.all : display.none, editable = isBB)
+fill(bbUpperBand, bbLowerBand, color= isBB ? color.new(color.green, 90) : na, title="Bollinger Bands background fill", display = isBB ? display.all : display.none, editable = isBB)
